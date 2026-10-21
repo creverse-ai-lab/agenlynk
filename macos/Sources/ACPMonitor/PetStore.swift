@@ -13,15 +13,16 @@ final class PetStore: ObservableObject {
         self.controller = controller ?? PetController()
     }
 
-    func start(executablePath: String, projection: PetActivityProjection, style: PetStyle = .orbit, enabled: @escaping () -> Bool) {
-        start(executablePath: executablePath, projection: projection, style: style, enabled: enabled, retryingLock: false)
+    func start(executablePath: String, projection: PetActivityProjection, options: PetLaunchOptions = PetLaunchOptions(),
+               enabled: @escaping () -> Bool) {
+        start(executablePath: executablePath, projection: projection, options: options, enabled: enabled, retryingLock: false)
     }
 
-    private func start(executablePath: String, projection: PetActivityProjection, style: PetStyle,
+    private func start(executablePath: String, projection: PetActivityProjection, options: PetLaunchOptions,
                        enabled: @escaping () -> Bool, retryingLock: Bool) {
         do {
             lastProjection = projection
-            try controller.start(executablePath: executablePath, projection: projection, style: style) { [weak self] exit in
+            try controller.start(executablePath: executablePath, projection: projection, options: options) { [weak self] exit in
                 guard let self else { return }
                 self.running = false
                 guard enabled() else { return }
@@ -33,7 +34,7 @@ final class PetStore: ObservableObject {
                         try? await Task.sleep(nanoseconds: 1_500_000_000)
                         guard let self, enabled(), !self.running else { return }
                         self.start(executablePath: executablePath, projection: self.lastProjection ?? projection,
-                                   style: style, enabled: enabled, retryingLock: true)
+                                   options: options, enabled: enabled, retryingLock: true)
                     }
                 case .lockHeld:
                     self.error = "다른 Pet이 이미 실행 중이라 새 Pet을 띄우지 못했습니다. AgenLynk가 두 개 실행 중이면 하나만 남기세요."

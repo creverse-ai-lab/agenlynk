@@ -10,18 +10,24 @@ struct PetHoverCandidate: Equatable {
     let id: String
     let center: CGPoint
     let radius: CGFloat
+    /// Partly hidden behind another node.
+    var behind = false
 }
 
 /// The node under `point`: the nearest candidate whose disc, grown by `slop`,
-/// contains it. Nearest wins so two touching nodes never both claim the cursor.
+/// contains it. Nearest wins so two touching nodes never both claim the cursor,
+/// and a node in front wins over any hiding behind it wherever both reach.
 func petHoveredNodeID(_ candidates: [PetHoverCandidate], at point: CGPoint, slop: CGFloat = 6) -> String? {
-    var best: (id: String, distance: CGFloat)?
-    for candidate in candidates {
-        let distance = hypot(point.x - candidate.center.x, point.y - candidate.center.y)
-        guard distance <= candidate.radius + slop else { continue }
-        if best == nil || distance < best!.distance { best = (candidate.id, distance) }
+    func nearest(_ candidates: [PetHoverCandidate]) -> String? {
+        var best: (id: String, distance: CGFloat)?
+        for candidate in candidates {
+            let distance = hypot(point.x - candidate.center.x, point.y - candidate.center.y)
+            guard distance <= candidate.radius + slop else { continue }
+            if best == nil || distance < best!.distance { best = (candidate.id, distance) }
+        }
+        return best?.id
     }
-    return best?.id
+    return nearest(candidates.filter { !$0.behind }) ?? nearest(candidates.filter(\.behind))
 }
 
 /// docs/ux-policy.md §3 status phrases. `contractState` is the pet-state

@@ -288,6 +288,18 @@ enum MonitorModelChecks {
         try check(environment["PET_STATE_FILE"] == "/tmp/pet-state.json", "the state file path must be provided")
         try check(environment["PET_ACTIONS_FILE"] == "/tmp/pet-actions.json", "the actions file path must be provided")
         try check(environment["PET_PARENT_PID"] == String(ProcessInfo.processInfo.processIdentifier), "the Pet must know its parent to quit with it")
+        try check(environment["PET_CLICK_OPENS_FRONTDOOR"] == "1", "a Frontdoor click opens its window unless turned off")
+        try check(environment["PET_FRONTDOOR_LIMIT"] == "0", "every Frontdoor shows unless a limit is set")
+        let changed = PetChildEnvironment.make(
+            from: source, stateFilePath: "/tmp/pet-state.json", actionsFilePath: "/tmp/pet-actions.json",
+            clickOpensFrontdoor: false, frontdoorLimit: 3
+        )
+        try check(changed["PET_CLICK_OPENS_FRONTDOOR"] == "0", "turned off, the Pet must be told to take no clicks")
+        try check(changed["PET_FRONTDOOR_LIMIT"] == "3", "the Pet must be told how many Frontdoors to show")
+        let negative = PetChildEnvironment.make(
+            from: source, stateFilePath: "/tmp/pet-state.json", actionsFilePath: "/tmp/pet-actions.json", frontdoorLimit: -1
+        )
+        try check(negative["PET_FRONTDOOR_LIMIT"] == "0", "a negative limit means no limit")
     }
 
     private static func snapshotDecodesSessionsEventsTasksAndInbox() throws {

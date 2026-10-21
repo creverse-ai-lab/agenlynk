@@ -121,6 +121,19 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .help("기본 펫의 모양입니다. 둘 다 마우스 주변을 천체처럼 돌며 세션 상태를 보여 줍니다.")
+                Toggle("Frontdoor를 누르면 창으로 이동", isOn: Binding(
+                    get: { settings.petClickOpensFrontdoor },
+                    set: { model.setPetClickOpensFrontdoor($0) }
+                ))
+                .help("펫의 Frontdoor 노드를 누르면 그 세션의 창으로 이동합니다. 끄면 펫이 클릭을 받지 않아, 노드 위에서 눌러도 아래 앱으로 갑니다.")
+                Picker("한 번에 보일 Frontdoor", selection: Binding(
+                    get: { settings.petFrontdoorLimit },
+                    set: { model.setPetFrontdoorLimit($0) }
+                )) {
+                    Text("제한 없음").tag(0)
+                    ForEach(1...8, id: \.self) { Text("\($0)개").tag($0) }
+                }
+                .help("이보다 많으면 나머지는 같은 CLI의 Frontdoor 뒤에 숨어 살짝 내다봅니다. 응답이 필요한 Frontdoor가 먼저 보입니다.")
                 LabeledContent("현재 렌더러", value: settings.usesBundledPet ? "AgenLynk 기본 펫" : "사용자 지정")
                 TextField("사용자 렌더러 경로 (비우면 기본 펫)", text: $settings.petExecutablePath)
                     .disabled(model.petRunning)

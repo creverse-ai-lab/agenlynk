@@ -1166,12 +1166,18 @@ enum PetChildEnvironment {
         stateFilePath: String,
         actionsFilePath: String,
         style: String = "orbit",
+        clickOpensFrontdoor: Bool = true,
+        frontdoorLimit: Int = 0,
         parentPID: Int32 = ProcessInfo.processInfo.processIdentifier
     ) -> [String: String] {
         var result = source.filter { allowlistedKeys.contains($0.key) }
         result["PET_STATE_FILE"] = stateFilePath
         result["PET_ACTIONS_FILE"] = actionsFilePath
         result["PET_STYLE"] = style
+        // "0": the Pet takes no clicks, not even on a Frontdoor.
+        result["PET_CLICK_OPENS_FRONTDOOR"] = clickOpensFrontdoor ? "1" : "0"
+        // "0": every Frontdoor in full; otherwise the rest hide behind them.
+        result["PET_FRONTDOOR_LIMIT"] = String(max(0, frontdoorLimit))
         // The Pet quits when this app is gone, also after a crash: an orphan
         // kept its overlay lock and blocked the next launch's Pet.
         result["PET_PARENT_PID"] = String(parentPID)

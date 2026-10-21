@@ -210,6 +210,12 @@ private let rootMinGap: CGFloat = 46
 private let minimumSpan: CGFloat = 2.4
 private let edgeMargin: CGFloat = 90
 private let parkArcStep: CGFloat = 0.35
+// Frontdoors over the limit hide behind a shown one: smaller, standing on its
+// ground and leaning out past its right side, tipped 30°, far enough to show
+// their eyes. One is enough to say there are more; the rest are not drawn.
+private let peekPoses = [
+    PeekPose(corner: 0.60, tilt: .pi / 6, scale: 0.70)
+]
 // Hover: once the cursor rests this long with the graph settled, the graph
 // holds still so the cursor can travel out to a node; it follows again once
 // the cursor leaves the graph's reach.
@@ -250,9 +256,111 @@ private struct LayoutTarget: Equatable {
     let depth: Int
     let warm: Bool
     let parentID: String?
+    var peek: Peek? = nil
 }
 
-private func layoutTargets(_ agents: [AgentSession], now: TimeInterval, span: CGFloat = 2 * .pi) -> [LayoutTarget] {
+/// A Frontdoor over the limit: hidden behind `hostID`, `layer` steps back
+/// (0 is right behind it).
+private struct Peek: Equatable {
+    let hostID: String
+    let layer: Int
+}
+
+/// Which Frontdoors hide when there are more than `limit`, and behind whom.
+/// Each CLI's most pressing Frontdoor (a person must answer, then working,
+/// then resting, then leaving; the id breaks ties so the picks hold still)
+/// is shown first, then the rest of the room goes in that same order. A
+/// hidden one goes behind the first shown Frontdoor of its CLI, or the least
+/// crowded one when its CLI has none shown.
+private func frontdoorPeeks(_ frontdoors: [AgentSession], limit: Int?, now: TimeInterval) -> [String: Peek] {
+    guard let limit, limit > 0, frontdoors.count > limit else { return [:] }
+    func rank(_ agent: AgentSession) -> Int {
+        if demandsAttention(agent) { return 0 }
+        // One fading out would take everyone hiding behind it along.
+        if agent.state == "offline" { return 3 }
+        return isWarm(agent, now: now) ? 2 : 1
+    }
+    func cli(_ agent: AgentSession) -> String { agent.provider.lowercased() }
+    let ordered = frontdoors.sorted { (rank($0), $0.id) < (rank($1), $1.id) }
+    var shown: [AgentSession] = []
+    for agent in ordered where shown.count < limit && !shown.contains(where: { cli($0) == cli(agent) }) {
+        shown.append(agent)
+    }
+    for agent in ordered where shown.count < limit && !shown.contains(where: { $0.id == agent.id }) {
+        shown.append(agent)
+    }
+    var behind: [String: [AgentSession]] = [:]
+    for agent in ordered where !shown.contains(where: { $0.id == agent.id }) {
+        let host = shown.first { cli($0) == cli(agent) }
+            ?? shown.min { behind[$0.id, default: []].count < behind[$1.id, default: []].count }!
+        behind[host.id, default: []].append(agent)
+    }
+    // Nearest the front: one a person must answer, then one of each CLI not
+    // in the stack yet, so the one drawn shows who else hides there, in its
+    // own colors; then the rest, most pressing first.
+    var peeks: [String: Peek] = [:]
+    for host in shown {
+        var queue = behind[host.id] ?? []
+        var clis: Set = [cli(host)]
+        var layer = 0
+        while !queue.isEmpty {
+            let next = queue.firstIndex(where: demandsAttention) ?? queue.firstIndex { !clis.contains(cli($0)) } ?? 0
+            let agent = queue.remove(at: next)
+            clis.insert(cli(agent))
+            peeks[agent.id] = Peek(hostID: host.id, layer: layer)
+            layer += 1
+        }
+    }
+    return peeks
+}
+
+/// One step back behind a host: the hidden one, `scale` times the host's
+/// size, stands on the host's ground with its outer bottom corner `corner`
+/// host widths right of the host's center, and leans out `tilt` (clockwise)
+/// about that corner.
+private struct PeekPose {
+    let corner: CGFloat
+    let tilt: CGFloat
+    let scale: CGFloat
+
+    /// The center of the hidden one's drawing, which is then turned `tilt`
+    /// about it, for a host drawn `side` across and centered at `host`. `body`
+    /// is the drawn body as fractions of the drawing: its size, and how far
+    /// below the drawing's center it sits. A disc (`round`) has no corner to
+    /// lean on: it slides out as far and stays down on the ground.
+    func center(host: CGPoint, side: CGFloat, body: PeekBody, round: Bool) -> CGPoint {
+        let size = side * scale
+        let ground = host.y + side * (body.drop + body.height / 2)
+        // The upright drawing's center, from the corner it leans on.
+        let x = -size * body.width / 2
+        let y = -size * (body.height / 2 + body.drop)
+        let center = CGPoint(
+            x: host.x + corner * side + x * cos(tilt) - y * sin(tilt),
+            y: ground + x * sin(tilt) + y * cos(tilt)
+        )
+        return round ? CGPoint(x: center.x, y: ground - size / 2) : center
+    }
+}
+
+/// A drawing's body, as fractions of the drawing (see PeekPose).
+private struct PeekBody {
+    let width: CGFloat
+    let height: CGFloat
+    let drop: CGFloat
+
+    /// Both mascots draw their body 0.72 wide and 0.07 below center; the
+    /// mermaid's is a little taller. A disc is all body.
+    static func of(_ kind: AgentMascot.Kind?) -> PeekBody {
+        switch kind {
+        case .devil: PeekBody(width: 0.72, height: 0.56, drop: 0.07)
+        case .mermaid: PeekBody(width: 0.72, height: 0.58, drop: 0.07)
+        case nil: PeekBody(width: 1, height: 1, drop: 0)
+        }
+    }
+}
+
+private func layoutTargets(_ agents: [AgentSession], now: TimeInterval, span: CGFloat = 2 * .pi,
+                           frontdoorLimit: Int? = nil) -> [LayoutTarget] {
     let sorted = agents.sorted { $0.id < $1.id }
     let warmIDs = Set(sorted.filter { isWarm($0, now: now) }.map(\.id))
 
@@ -275,7 +383,11 @@ private func layoutTargets(_ agents: [AgentSession], now: TimeInterval, span: CG
         grouping: tree.filter { $0.parent != nil && $0.parent != $0.id && treeIDs.contains($0.parent!) },
         by: { $0.parent! }
     )
-    let roots = tree.filter { $0.parent == nil || $0.parent == $0.id || !treeIDs.contains($0.parent!) }
+    let allRoots = tree.filter { $0.parent == nil || $0.parent == $0.id || !treeIDs.contains($0.parent!) }
+    // Over the limit, a Frontdoor hides behind a shown one and its Workers
+    // with it: only the shown roots take a place on the ring.
+    let peeks = frontdoorPeeks(allRoots.filter(isFrontdoor), limit: frontdoorLimit, now: now)
+    let roots = allRoots.filter { peeks[$0.id] == nil }
 
     var leafCache: [String: Int] = [:]
     var visiting = Set<String>()
@@ -327,6 +439,29 @@ private func layoutTargets(_ agents: [AgentSession], now: TimeInterval, span: CG
         cursor += share
     }
 
+    // A hidden Frontdoor aims where its host does (the renderer tucks it in
+    // behind); it comes after the host, nearest the front first. Its Workers
+    // are not drawn, nor surfaced below as unreachable.
+    func hide(_ id: String) {
+        guard seen.insert(id).inserted else { return }
+        for kid in children[id] ?? [] { hide(kid.id) }
+    }
+    let hidden = allRoots.compactMap { agent in peeks[agent.id].map { (agent: agent, peek: $0) } }
+        .sorted { ($0.peek.hostID, $0.peek.layer) < ($1.peek.hostID, $1.peek.layer) }
+    for (agent, peek) in hidden {
+        hide(agent.id)
+        guard let host = result.first(where: { $0.agent.id == peek.hostID }) else { continue }
+        result.append(LayoutTarget(
+            agent: agent,
+            angle: host.angle,
+            distance: host.distance,
+            depth: 0,
+            warm: warmIDs.contains(agent.id),
+            parentID: nil,
+            peek: peek
+        ))
+    }
+
     // Sessions trapped in a parent cycle are unreachable from any root; surface
     // them as roots instead of silently dropping them.
     let unplaced = tree.filter { !seen.contains($0.id) }
@@ -373,6 +508,16 @@ private final class PetHostingView: NSHostingView<TreeFlowScene> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { onClick?() }
 }
+
+/// Whether a Frontdoor takes the click (PET_CLICK_OPENS_FRONTDOOR, set by
+/// the app at launch). "0" leaves every click to the apps below.
+private let clickOpensFrontdoor = ProcessInfo.processInfo.environment["PET_CLICK_OPENS_FRONTDOOR"] != "0"
+
+/// How many Frontdoors are shown in full (PET_FRONTDOOR_LIMIT, set by the
+/// app at launch); the rest hide behind them. Unset or 0: all of them.
+private let frontdoorLimit: Int? = ProcessInfo.processInfo.environment["PET_FRONTDOOR_LIMIT"]
+    .flatMap { Int($0) }
+    .flatMap { $0 > 0 ? $0 : nil }
 
 private func isFrontdoor(_ agent: AgentSession) -> Bool {
     agent.role == "frontdoor"
@@ -514,12 +659,14 @@ private struct RenderNode: Identifiable {
     let agent: AgentSession
     let point: CGPoint
     let size: CGFloat
-    let opacity: CGFloat
+    var opacity: CGFloat
     let labelOpacity: CGFloat
     let warm: Bool
     let depth: Int
     /// A companion moving left is drawn mirrored, so it faces where it goes.
     var facingLeft = false
+    /// Set on a Frontdoor hiding behind another (see frontdoorPeeks).
+    var peek: Peek?
     var id: String { agent.id }
 }
 
@@ -710,7 +857,7 @@ private final class MotionController: ObservableObject {
         let mascotKind = PetStyle.current.mascotKind
         // With a mascot, sub-agents are companions around their parent rather
         // than nodes on the rings; below the second level they are not drawn.
-        let targets = layoutTargets(sessions, now: now, span: span)
+        let targets = layoutTargets(sessions, now: now, span: span, frontdoorLimit: frontdoorLimit)
             .filter { mascotKind == nil || $0.depth <= 2 }
         var siblings: [String: [String]] = [:]
         for target in targets {
@@ -722,6 +869,7 @@ private final class MotionController: ObservableObject {
         var nodes: [RenderNode] = []
         var maxNodeSpeed: CGFloat = 0
         for target in targets {
+            if let peek = target.peek, peek.layer >= peekPoses.count { continue }
             ids.insert(target.agent.id)
             let angle = openAngle + target.angle
             let dist = target.distance * spread
@@ -733,6 +881,15 @@ private final class MotionController: ObservableObject {
                     parent: parentPoint, parentSize: parentSize, depth: target.depth,
                     index: family.firstIndex(of: target.agent.id) ?? 0, count: family.count,
                     moving: !target.warm && target.agent.state == "running", time: clock
+                )
+            }
+            // A hidden Frontdoor aims at its pose beside its host's goal and
+            // springs just as the host does, so once settled it stays tucked
+            // in behind it, moving or not. A mascot is drawn 1.8× its node.
+            if let peek = target.peek, let hostSize = sizes[peek.hostID] {
+                goal = peekPoses[peek.layer].center(
+                    host: goal, side: mascotKind == nil ? hostSize : hostSize * 1.8,
+                    body: PeekBody.of(mascotKind), round: mascotKind == nil
                 )
             }
             var motion = motions[target.agent.id] ?? Motion(x: anchor.x, y: anchor.y, vx: 0, vy: 0)
@@ -753,6 +910,7 @@ private final class MotionController: ObservableObject {
                 // mascot (drawn at 1.8× its node), a fireball or bubble beside it.
                 size = target.depth == 1 ? parentSize * 1.8 * 0.3 : parentSize * 0.55
             }
+            if let peek = target.peek, let hostSize = sizes[peek.hostID] { size = hostSize * peekPoses[peek.layer].scale }
             points[target.agent.id] = point
             sizes[target.agent.id] = size
             let fade = fadeFactor(target.agent, now: now)
@@ -761,10 +919,13 @@ private final class MotionController: ObservableObject {
                 point: point,
                 size: size,
                 opacity: (0.25 + 0.75 * spreadOp) * (target.warm ? 0.5 : 1) * fade,
-                labelOpacity: companion ? 0 : (target.warm ? (target.parentID != nil ? spreadOp * 0.45 : 0) : spreadOp) * fade,
+                labelOpacity: companion || target.peek != nil
+                    ? 0
+                    : (target.warm ? (target.parentID != nil ? spreadOp * 0.45 : 0) : spreadOp) * fade,
                 warm: target.warm,
                 depth: target.depth,
-                facingLeft: companion && motion.vx < -1
+                facingLeft: companion && motion.vx < -1,
+                peek: target.peek
             ))
         }
         motions = motions.filter { ids.contains($0.key) }
@@ -796,14 +957,18 @@ private final class MotionController: ObservableObject {
         let local = CGPoint(x: mouse.x - origin.x, y: windowSize.height - (mouse.y - origin.y))
         let hovered = spreadOp > 0.9
             ? petHoveredNodeID(
-                nodes.filter { $0.opacity > 0.3 }.map { PetHoverCandidate(id: $0.id, center: $0.point, radius: $0.size / 2) },
+                nodes.filter { $0.opacity > 0.3 }.map {
+                    PetHoverCandidate(id: $0.id, center: $0.point, radius: $0.size / 2, behind: $0.peek != nil)
+                },
                 at: local
             )
             : nil
         // Clicks pass through to the apps below, except while the cursor is on
-        // a Frontdoor: then the Pet takes the click (openHoveredFrontdoor).
+        // a Frontdoor: then the Pet takes the click (openHoveredFrontdoor),
+        // unless the app turned that off.
         let onFrontdoor = hovered.flatMap { id in nodes.first { $0.id == id } }.map { isFrontdoor($0.agent) } ?? false
-        if window.ignoresMouseEvents == onFrontdoor { window.ignoresMouseEvents = !onFrontdoor }
+        let takesClick = clickOpensFrontdoor && onFrontdoor
+        if window.ignoresMouseEvents == takesClick { window.ignoresMouseEvents = !takesClick }
         if hovered != hoverID {
             hoverID = hovered
             // Reduce motion: the bubble appears at once instead of fading in.
@@ -975,11 +1140,12 @@ private func mascotMood(_ agent: AgentSession, warm: Bool) -> AgentMascot.Mood {
 /// (bob, hop) is added when drawing.
 @MainActor private var mascotImages: [String: Image] = [:]
 
-@MainActor private func mascotImage(provider: String, mood: AgentMascot.Mood, size: CGFloat, kind: AgentMascot.Kind) -> Image? {
+@MainActor private func mascotImage(provider: String, mood: AgentMascot.Mood, size: CGFloat, kind: AgentMascot.Kind,
+                                     staff: Bool = true) -> Image? {
     let side = (size / 4).rounded() * 4
-    let key = "\(kind)|\(provider.lowercased())|\(mood)|\(Int(side))"
+    let key = "\(kind)|\(provider.lowercased())|\(mood)|\(Int(side))|\(staff)"
     if let image = mascotImages[key] { return image }
-    let renderer = ImageRenderer(content: AgentMascot(provider: provider, size: side, mood: mood, kind: kind, still: true))
+    let renderer = ImageRenderer(content: AgentMascot(provider: provider, size: side, mood: mood, holdsStaff: staff, kind: kind, still: true))
     renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
     guard let cgImage = renderer.cgImage else { return nil }
     let image = Image(decorative: cgImage, scale: renderer.scale)
@@ -1070,8 +1236,13 @@ private struct TreeFlowScene: View {
             for edge in frame.edges {
                 drawEdge(edge, time: frame.time, opacity: frame.edgeOpacity, in: &context)
             }
-            for node in frame.nodes {
-                drawNode(node, time: frame.time, hovered: node.id == frame.hover?.nodeID, in: &context)
+            for node in frame.nodes where node.peek == nil {
+                let hidden = frame.nodes.filter { $0.peek?.hostID == node.id }
+                if hidden.isEmpty {
+                    drawNode(node, time: frame.time, hovered: node.id == frame.hover?.nodeID, in: &context)
+                } else {
+                    drawStack(host: node, hidden: hidden, frame: frame, in: &context)
+                }
             }
             if frame.badgeOpacity > 0.02 {
                 drawBadge(
@@ -1103,6 +1274,33 @@ private struct TreeFlowScene: View {
         }
     }
 
+    /// A host and the Frontdoors hiding behind it, as one picture: drawn
+    /// deepest first, so each covers most of the one behind it, and faded
+    /// together, or a resting host would show them through itself.
+    private func drawStack(host: RenderNode, hidden: [RenderNode], frame: RenderFrame, in context: inout GraphicsContext) {
+        guard host.opacity > 0.02 else { return }
+        context.drawLayer { stack in
+            stack.opacity = host.opacity
+            for node in hidden.sorted(by: { ($0.peek?.layer ?? 0) > ($1.peek?.layer ?? 0) }) {
+                var behind = node
+                behind.opacity = 1
+                let step = node.peek?.layer ?? 0
+                stack.drawLayer { layer in
+                    // A shade darker each step back, light enough that each
+                    // keeps its own CLI's colors.
+                    layer.addFilter(.colorMultiply(Color(white: 1 - 0.08 * Double(step + 1))))
+                    layer.translateBy(x: node.point.x, y: node.point.y)
+                    layer.rotate(by: .radians(peekPoses[min(step, peekPoses.count - 1)].tilt))
+                    layer.translateBy(x: -node.point.x, y: -node.point.y)
+                    drawNode(behind, time: frame.time, hovered: node.id == frame.hover?.nodeID, in: &layer)
+                }
+            }
+            var front = host
+            front.opacity = 1
+            drawNode(front, time: frame.time, hovered: host.id == frame.hover?.nodeID, in: &stack)
+        }
+    }
+
     // Every Text here is `verbatim:`: a plain `Text("...")` is a
     // LocalizedStringKey, and none of these are localizable — a repo directory
     // name or a session count has no business going through a string table.
@@ -1114,7 +1312,8 @@ private struct TreeFlowScene: View {
         let center = node.point
         let pulsing = demandsAttention(node.agent) && !node.warm
         let spinning = node.agent.state == "running" && !node.warm
-        let beat = pulsing ? 1 + 0.3 * heartbeat(time) : 1
+        // A hidden Frontdoor keeps its size: its ring alone says it needs you.
+        let beat = pulsing && node.peek == nil ? 1 + 0.3 * heartbeat(time) : 1
         // The label sat in an .overlay outside the pulse's .scaleEffect, so it
         // stays at its unscaled size and offset here too.
         let size = node.size * beat
@@ -1176,7 +1375,8 @@ private struct TreeFlowScene: View {
             lineWidth: pulsing ? 2.5 + heartbeat(time) * 2 : 2.5
         )
 
-        if isFrontdoor(node.agent) {
+        // A hidden Frontdoor goes without its marks: they would clutter the stack.
+        if isFrontdoor(node.agent), node.peek == nil {
             context.stroke(
                 circle(diameter: size + 7),
                 with: .color(.white.opacity(0.85 * node.opacity)),
@@ -1281,13 +1481,13 @@ private struct TreeFlowScene: View {
             )
         }
         let mood = mascotMood(node.agent, warm: node.warm)
-        if let image = MainActor.assumeIsolated({ mascotImage(provider: node.agent.provider, mood: mood, size: side, kind: kind) }) {
+        if let image = MainActor.assumeIsolated({ mascotImage(provider: node.agent.provider, mood: mood, size: side, kind: kind, staff: node.peek == nil) }) {
             context.drawLayer { layer in
                 layer.opacity = node.opacity
                 layer.draw(image, in: CGRect(x: center.x - side / 2, y: center.y - side / 2 + lift, width: side, height: side))
             }
         }
-        if isFrontdoor(node.agent) {
+        if isFrontdoor(node.agent), node.peek == nil {
             let corner = CGPoint(x: center.x - side * 0.36, y: center.y - side * 0.3)
             context.fill(circle(diameter: 14, at: corner), with: .color(.cyan.opacity(node.opacity)))
             context.draw(Text(verbatim: "F").font(.system(size: 8, weight: .black)).foregroundStyle(.black), at: corner)
@@ -1589,6 +1789,54 @@ private func selfTest() {
     require(placedWarm.warm && placedWarm.parentID == "a-root" && placedWarm.depth == 1)
     require(abs(placedWarm.angle) <= coneHalfAngle + 0.001)
     require(placedGrandWarm.warm && placedGrandWarm.parentID == "i-warm" && placedGrandWarm.depth == 2)
+
+    // Over the limit the rest hide behind a shown Frontdoor of their CLI: one
+    // a person must answer is shown first, and a hidden one's Workers hide too.
+    let waitingClaude = AgentSession(provider: "claude", session: "fd-c", state: "needs_input", role: "frontdoor", time: now)
+    let runningClaude = AgentSession(provider: "claude", session: "fd-a", state: "running", role: "frontdoor", time: now)
+    let restingClaude = AgentSession(provider: "claude", session: "fd-b", state: "idle", role: "frontdoor", time: now)
+    let runningCodex = AgentSession(provider: "codex", session: "fd-x", state: "running", role: "frontdoor", time: now)
+    let restingGrok = AgentSession(provider: "grok", session: "fd-g", state: "idle", role: "frontdoor", time: now)
+    let hiddenWorker = AgentSession(provider: "codex", session: "fd-a-worker", state: "running", parent: "fd-a", time: now)
+    let crowd = [waitingClaude, runningClaude, restingClaude, runningCodex, restingGrok]
+    require(frontdoorPeeks(crowd, limit: nil, now: now).isEmpty && frontdoorPeeks(crowd, limit: 5, now: now).isEmpty)
+    let peeks = frontdoorPeeks(crowd, limit: 2, now: now)
+    require(peeks["fd-c"] == nil && peeks["fd-x"] == nil, "each CLI's most pressing Frontdoor is shown first")
+    require(peeks["fd-a"] == Peek(hostID: "fd-c", layer: 0) && peeks["fd-b"] == Peek(hostID: "fd-c", layer: 1),
+            "the rest of a CLI hide behind its shown one, the more pressing nearer the front")
+    require(peeks["fd-g"] == Peek(hostID: "fd-x", layer: 0), "a CLI with none shown hides behind the least crowded")
+    let leavingClaude = AgentSession(provider: "claude", session: "fd-0", state: "offline", role: "frontdoor", time: now)
+    require(frontdoorPeeks([leavingClaude, restingClaude], limit: 1, now: now)["fd-0"] == Peek(hostID: "fd-b", layer: 0),
+            "a Frontdoor fading out is never the one the others hide behind")
+    let limited = layoutTargets(crowd + [hiddenWorker], now: now, frontdoorLimit: 2)
+    require(limited.filter { $0.peek == nil }.map(\.agent.id).sorted() == ["fd-c", "fd-x"])
+    require(!limited.contains { $0.agent.id == "fd-a-worker" }, "a hidden Frontdoor's Workers hide with it")
+    require(limited.first { $0.agent.id == "fd-a" }?.angle == limited.first { $0.agent.id == "fd-c" }?.angle,
+            "a hidden Frontdoor aims where its host does")
+    // Behind a lone host, other CLIs come to the front of the stack, so the
+    // one drawn shows who else is there; one a person must answer first.
+    let alone = frontdoorPeeks(crowd, limit: 1, now: now)
+    require(alone["fd-x"] == Peek(hostID: "fd-c", layer: 0) && alone["fd-g"] == Peek(hostID: "fd-c", layer: 1)
+            && alone["fd-a"]?.layer == 2 && alone["fd-b"]?.layer == 3)
+    let waitingClaudeToo = AgentSession(provider: "claude", session: "fd-d", state: "needs_input", role: "frontdoor", time: now)
+    let urgent = frontdoorPeeks([waitingClaude, waitingClaudeToo, runningCodex], limit: 1, now: now)
+    require(urgent["fd-d"]?.layer == 0 && urgent["fd-x"]?.layer == 1)
+    // One layer, smaller than its host and tipped 30°, standing on the host's
+    // ground: the corner a mascot leans on, turned with it, lands back on it.
+    let hostCenter = CGPoint(x: 100, y: 100)
+    let devilBody = PeekBody.of(.devil)
+    require(peekPoses.count == 1 && peekPoses.allSatisfy { abs($0.tilt - .pi / 6) < 0.001 && $0.scale < 1 })
+    for pose in peekPoses {
+        let center = pose.center(host: hostCenter, side: 54, body: devilBody, round: false)
+        let size = 54 * pose.scale
+        let x = size * devilBody.width / 2, y = size * (devilBody.height / 2 + devilBody.drop)
+        let foot = CGPoint(x: center.x + x * cos(pose.tilt) - y * sin(pose.tilt), y: center.y + x * sin(pose.tilt) + y * cos(pose.tilt))
+        require(abs(foot.x - (hostCenter.x + pose.corner * 54)) < 0.01 && abs(foot.y - (hostCenter.y + 54 * 0.35)) < 0.01,
+                "a hidden mascot stands on its host's ground")
+        let disc = pose.center(host: hostCenter, side: 30, body: PeekBody.of(nil), round: true)
+        require(abs(disc.y + 30 * pose.scale / 2 - (hostCenter.y + 15)) < 0.01 && disc.x > hostCenter.x,
+                "a hidden disc stays down on its host's ground")
+    }
 
     require(edgeMode(for: child, now: now) == .flowingToChild)
     require(edgeMode(for: AgentSession(provider: "claude", session: "x", state: "running", time: now - 5), now: now) == .still)

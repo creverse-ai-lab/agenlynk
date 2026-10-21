@@ -111,15 +111,25 @@ private func surfaceChecks() throws {
     guard fresh.menuBarEnabled, fresh.notchEnabled, fresh.notchAlertsEnabled, fresh.notchSoundsEnabled, fresh.notchRepliesEnabled else {
         throw SettingsCheckError.failed("every surface starts on")
     }
+    guard fresh.petClickOpensFrontdoor, fresh.petFrontdoorLimit == 0 else {
+        throw SettingsCheckError.failed("a Pet Frontdoor click opens its window, and every Frontdoor shows, until changed")
+    }
     fresh.menuBarEnabled = false
     fresh.notchAlertsEnabled = false
+    fresh.petClickOpensFrontdoor = false
+    fresh.petFrontdoorLimit = 3
     let reloaded = AppSettings(defaults: defaults, bundledPetExecutablePath: nil)
-    guard !reloaded.menuBarEnabled, !reloaded.notchAlertsEnabled, reloaded.notchEnabled else {
+    guard !reloaded.menuBarEnabled, !reloaded.notchAlertsEnabled, reloaded.notchEnabled, !reloaded.petClickOpensFrontdoor,
+          reloaded.petFrontdoorLimit == 3 else {
         throw SettingsCheckError.failed("surface switches survive relaunch, one at a time")
     }
     reloaded.reset()
-    guard reloaded.menuBarEnabled, reloaded.notchAlertsEnabled else {
+    guard reloaded.menuBarEnabled, reloaded.notchAlertsEnabled, reloaded.petClickOpensFrontdoor, reloaded.petFrontdoorLimit == 0 else {
         throw SettingsCheckError.failed("reset turns the surfaces back on")
+    }
+    defaults.set(-2, forKey: "monitor.petFrontdoorLimit")
+    guard AppSettings(defaults: defaults, bundledPetExecutablePath: nil).petFrontdoorLimit == 0 else {
+        throw SettingsCheckError.failed("a stored negative Frontdoor limit means no limit")
     }
 
     let legacySuite = "\(suite).legacy"

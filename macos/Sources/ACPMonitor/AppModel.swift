@@ -263,10 +263,12 @@ final class AppModel: ObservableObject {
             }
             .store(in: &storeCancellables)
         // A Frontdoor clicked on the Pet: its window, as the notch card does.
+        // Turned off, a custom renderer's request is ignored too.
         DistributedNotificationCenter.default().publisher(for: PetRequest.openFrontdoor)
             .receive(on: RunLoop.main)
             .sink { [weak self] note in
-                guard let self, self.petRunning, let id = note.userInfo?["id"] as? String else { return }
+                guard let self, self.petRunning, self.settings.petClickOpensFrontdoor,
+                      let id = note.userInfo?["id"] as? String else { return }
                 self.openFrontdoorWindow(petId: id)
             }
             .store(in: &storeCancellables)
@@ -1119,6 +1121,20 @@ final class AppModel: ObservableObject {
     func setPetStyle(_ style: PetStyle) {
         guard settings.petStyle != style else { return }
         settings.petStyle = style
+        if petRunning { startPet() }
+    }
+
+    /// Like the look, these take a restart: the pet reads them at launch.
+    func setPetClickOpensFrontdoor(_ enabled: Bool) {
+        guard settings.petClickOpensFrontdoor != enabled else { return }
+        settings.petClickOpensFrontdoor = enabled
+        if petRunning { startPet() }
+    }
+
+    func setPetFrontdoorLimit(_ limit: Int) {
+        let limit = max(0, limit)
+        guard settings.petFrontdoorLimit != limit else { return }
+        settings.petFrontdoorLimit = limit
         if petRunning { startPet() }
     }
 
@@ -2149,7 +2165,11 @@ final class AppModel: ObservableObject {
         petStore.start(
             executablePath: settings.resolvedPetExecutablePath,
             projection: PetActivityProjection.make(sessions: realtimeSessions, inbox: realtimeInbox, nickname: petNickname),
-            style: settings.petStyle,
+            options: PetLaunchOptions(
+                style: settings.petStyle,
+                clickOpensFrontdoor: settings.petClickOpensFrontdoor,
+                frontdoorLimit: settings.petFrontdoorLimit
+            ),
             enabled: { [weak self] in self?.settings.petEnabled == true }
         )
     }

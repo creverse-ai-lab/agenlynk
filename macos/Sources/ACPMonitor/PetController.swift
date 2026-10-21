@@ -27,6 +27,15 @@ enum PetExit: Equatable {
     static let lockHeldLine = "is already running for this state file"
 }
 
+/// What the renderer reads once, from its environment at launch: a change to
+/// any of it takes a restart.
+struct PetLaunchOptions: Equatable, Sendable {
+    var style: PetStyle = .orbit
+    var clickOpensFrontdoor = true
+    /// Frontdoors shown in full; the rest hide behind them. 0: all of them.
+    var frontdoorLimit = 0
+}
+
 /// Launches and feeds a user-selected Pet/user-renderer executable. The
 /// renderer is output-only: it is given an explicit executable path (no
 /// project-directory or `.build` assumptions), a benign environment
@@ -66,7 +75,7 @@ final class PetController {
     func start(
         executablePath: String,
         projection: PetActivityProjection,
-        style: PetStyle = .orbit,
+        options: PetLaunchOptions = PetLaunchOptions(),
         onTermination: @escaping @MainActor (PetExit) -> Void
     ) throws {
         stop()
@@ -105,7 +114,9 @@ final class PetController {
             from: ProcessInfo.processInfo.environment,
             stateFilePath: stateFileURL.path,
             actionsFilePath: actionsFileURL.path,
-            style: style.rawValue
+            style: options.style.rawValue,
+            clickOpensFrontdoor: options.clickOpensFrontdoor,
+            frontdoorLimit: options.frontdoorLimit
         )
         process.terminationHandler = { [weak self] finished in
             guard let controller = self else { return }

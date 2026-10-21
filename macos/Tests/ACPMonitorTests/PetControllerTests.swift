@@ -154,6 +154,7 @@ enum PetControllerChecks {
         try controller.start(
             executablePath: renderer.path,
             projection: sampleProjection(),
+            options: PetLaunchOptions(clickOpensFrontdoor: false, frontdoorLimit: 3),
             onTermination: { _ in }
         )
         defer { controller.stop() }
@@ -177,6 +178,9 @@ enum PetControllerChecks {
         guard environmentText.contains("PET_STATE_FILE=\(controller.stateFileURL.path)"),
               environmentText.contains("PET_ACTIONS_FILE=\(controller.actionsFileURL.path)") else {
             throw PetControllerCheckError.failed("the renderer must receive both contract file paths")
+        }
+        guard environmentText.contains("PET_CLICK_OPENS_FRONTDOOR=0"), environmentText.contains("PET_FRONTDOOR_LIMIT=3") else {
+            throw PetControllerCheckError.failed("the renderer must be told its launch options (Frontdoor click, Frontdoor limit)")
         }
         for secret in ["ACP_GATEWAY_CONTROL_TOKEN", "MONITOR_API_TOKEN", "super-secret-token", "another-secret"] {
             guard !environmentText.contains(secret) else {
@@ -354,6 +358,14 @@ enum PetControllerChecks {
         try expect(petHoveredNodeID(nodes, at: CGPoint(x: 100, y: 116), slop: 6) == "a", "slop forgives a near miss")
         try expect(petHoveredNodeID(nodes, at: CGPoint(x: 100, y: 130)) == nil, "empty space hovers nothing")
         try expect(petHoveredNodeID([], at: .zero) == nil, "no nodes, no hover")
+
+        // A Frontdoor hiding behind a host is only hovered where it shows.
+        let stack = [
+            PetHoverCandidate(id: "host", center: CGPoint(x: 100, y: 100), radius: 15),
+            PetHoverCandidate(id: "hidden", center: CGPoint(x: 117, y: 104), radius: 12, behind: true)
+        ]
+        try expect(petHoveredNodeID(stack, at: CGPoint(x: 112, y: 102)) == "host", "the host wins wherever it reaches")
+        try expect(petHoveredNodeID(stack, at: CGPoint(x: 126, y: 104)) == "hidden", "past the host, the hidden one is hovered")
 
         let hub = CGPoint(x: 500, y: 500)
         try expect(!petHoldReleased(mouse: CGPoint(x: 600, y: 500), hub: hub, reach: 110), "inside the graph the hold stays")

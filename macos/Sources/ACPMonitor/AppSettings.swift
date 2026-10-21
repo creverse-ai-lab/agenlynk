@@ -83,6 +83,8 @@ final class AppSettings: ObservableObject {
         static let petEnabled = "monitor.petEnabled"
         static let menuBarEnabled = "monitor.menuBarEnabled"
         static let petStyle = "monitor.petStyle"
+        static let petClickOpensFrontdoor = "monitor.petClickOpensFrontdoor"
+        static let petFrontdoorLimit = "monitor.petFrontdoorLimit"
         static let notchEnabled = "monitor.notchEnabled"
         static let notchAlertsEnabled = "monitor.notchAlertsEnabled"
         static let notchSoundsEnabled = "monitor.notchSoundsEnabled"
@@ -113,6 +115,12 @@ final class AppSettings: ObservableObject {
     @Published var nodePath: String { didSet { defaults.set(nodePath, forKey: Key.nodePath) } }
     @Published var petEnabled: Bool { didSet { defaults.set(petEnabled, forKey: Key.petEnabled) } }
     @Published var petStyle: PetStyle { didSet { defaults.set(petStyle.rawValue, forKey: Key.petStyle) } }
+    /// A click on a Pet Frontdoor brings its window forward. Off, the Pet
+    /// takes no clicks at all: every click reaches the app below.
+    @Published var petClickOpensFrontdoor: Bool { didSet { defaults.set(petClickOpensFrontdoor, forKey: Key.petClickOpensFrontdoor) } }
+    /// How many Frontdoors the Pet shows in full; the rest hide behind one of
+    /// the same CLI and peek out. 0 shows them all.
+    @Published var petFrontdoorLimit: Int { didSet { defaults.set(petFrontdoorLimit, forKey: Key.petFrontdoorLimit) } }
     // The app's three surfaces; each can be turned off on its own.
     @Published var menuBarEnabled: Bool { didSet { defaults.set(menuBarEnabled, forKey: Key.menuBarEnabled) } }
     @Published var notchEnabled: Bool { didSet { defaults.set(notchEnabled, forKey: Key.notchEnabled) } }
@@ -243,6 +251,8 @@ final class AppSettings: ObservableObject {
         activeOnly = defaults.object(forKey: Key.activeOnly) as? Bool ?? false
         menuBarEnabled = defaults.object(forKey: Key.menuBarEnabled) as? Bool ?? true
         petStyle = defaults.string(forKey: Key.petStyle).flatMap(PetStyle.init(stored:)) ?? .orbit
+        petClickOpensFrontdoor = defaults.object(forKey: Key.petClickOpensFrontdoor) as? Bool ?? true
+        petFrontdoorLimit = max(0, defaults.object(forKey: Key.petFrontdoorLimit) as? Int ?? 0)
         notchEnabled = defaults.object(forKey: Key.notchEnabled) as? Bool ?? true
         notchAlertsEnabled = defaults.object(forKey: Key.notchAlertsEnabled) as? Bool ?? true
         notchSoundsEnabled = defaults.object(forKey: Key.notchSoundsEnabled) as? Bool ?? true
@@ -310,6 +320,8 @@ final class AppSettings: ObservableObject {
         petExecutablePath = ""
         menuBarEnabled = true
         petStyle = .orbit
+        petClickOpensFrontdoor = true
+        petFrontdoorLimit = 0
         notchEnabled = true
         notchAlertsEnabled = true
         notchSoundsEnabled = true
