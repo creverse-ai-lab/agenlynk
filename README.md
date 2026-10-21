@@ -5,7 +5,7 @@
 <h1 align="center">AgenLynk</h1>
 
 <p align="center">
-  <b>0.6.2 beta 2</b> · Apache-2.0 · macOS 14+ · Apple Silicon
+  <b>0.6.2 beta 3</b> · Apache-2.0 · macOS 14+ · Apple Silicon
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 <p align="center">
   <img alt="platform" src="https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white">
   <img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-1461FA">
-  <img alt="app" src="https://img.shields.io/badge/AgenLynk-0.6.2--beta.2-1461FA">
+  <img alt="app" src="https://img.shields.io/badge/AgenLynk-0.6.2--beta.3-1461FA">
 </p>
 
 <p align="center">
@@ -203,6 +203,7 @@ npm run macos:test    # Swift 모델·설정·Pet·온보딩
 
 | 버전 | 주요 내용 |
 |---|---|
+| **0.6.2 beta 3** | 펫: Frontdoor 클릭으로 창 이동을 끄는 설정 · 한 번에 보일 Frontdoor 수(넘치면 같은 CLI 뒤에 숨어 내다봄) |
 | **0.6.2 beta 2** | 다른 에이전트가 다시 띄운 앱(ChatGPT 등)의 세션이 그 에이전트의 Worker로 보이던 문제 수정 |
 | **0.6.2 beta 1** | 설정 > 버전·업데이트가 beta 10 이후 새 버전을 찾지 못하던 문제 수정 |
 | **0.6.1 beta 10** | AgenLynk는 한 번에 하나만 실행(다른 사본 정리) · 메뉴바와 노치에 종료 버튼 · 종료가 멈추지 않음 |
@@ -230,6 +231,16 @@ npm run macos:test    # Swift 모델·설정·Pet·온보딩
 | **0.3.4** | Frontdoor 설치 상태를 실제 에이전트 config로 감지 · 온보딩 다중 설치 |
 | **0.3.3** | Frontdoor 이름 지정 · 시퀀스 다이어그램 호출/응답 화살표 · 선택 에이전트 활동 |
 | **0.2.0** | AgenLynk로 리네임 · Pet Canvas 렌더 · DMG 경량화 |
+
+### 0.6.2 beta 3 변경 사항
+
+**펫 설정**
+- 펫에서 Frontdoor를 눌러 창으로 이동하는 기능을 끌 수 있습니다(**설정 > 표시 요소 > Frontdoor를 누르면 창으로 이동**). 끄면 펫이 클릭을 받지 않아, 노드 위의 클릭도 아래 앱으로 갑니다.
+- 펫에 한 번에 보일 Frontdoor 수를 정할 수 있습니다(**설정 > 표시 요소 > 한 번에 보일 Frontdoor**). 기본값은 제한 없음입니다.
+  - 넘치는 Frontdoor는 같은 CLI의 Frontdoor 뒤에 작게 숨어, 30° 기울어진 채 눈만 내다봅니다. 한 무더기에는 앞 1개와 뒤 1개만 보입니다.
+  - 같은 CLI가 앞에 없으면 다른 Frontdoor 뒤에 숨고, 이때도 자기 CLI의 색으로 보입니다.
+  - 응답이 필요한 Frontdoor가 먼저 앞에 나옵니다. 숨은 Frontdoor의 Worker는 그리지 않습니다.
+- 두 설정을 바꾸면 펫 모양을 바꿀 때처럼 펫이 한 번 다시 뜹니다.
 
 ### 0.6.2 beta 2 변경 사항
 
